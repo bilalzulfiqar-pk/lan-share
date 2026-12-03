@@ -4,6 +4,79 @@ import { createCloudflareSocket, shouldUseCloudflareSocket } from '../lib/cloudf
 
 const SIGNALING_SERVER_PORT = 3001;
 const DEVICE_ID_STORAGE_KEY = 'lan-share-device-id';
+export const WAKEUP_RECONNECT_GAP_MS = 10 * 60 * 1000;
+export const PENDING_OUTBOUND_TTL_MS = 20000;
+
+export function resolveServerUrl() {
+    const envUrl = import.meta.env?.VITE_SERVER_URL;
+    if (envUrl) return envUrl;
+    if (typeof window !== 'undefined' && window.location) {
+        return `${window.location.protocol}//${window.location.hostname}:${SIGNALING_SERVER_PORT}`;
+    }
+    return `http://localhost:${SIGNALING_SERVER_PORT}`;
+}
+
+export const SERVER_URL = resolveServerUrl();
+
+export function isWorkersDevUrl(url) {
+    return typeof url === 'string' && /\.workers\.dev(\/|$|:)/i.test(url);
+}
+
+export function shouldShowServerWakeupBanner(
+    serverUrl = SERVER_URL,
+    envFlag = import.meta.env?.VITE_SHOW_WAKEUP_BANNER
+) {
+    return envFlag !== 'false' && !isWorkersDevUrl(serverUrl);
+}
+
+export const SHOW_SERVER_WAKEUP_BANNER = shouldShowServerWakeupBanner();
+
+export function computeServerStatusMessage({
+    isConnected,
+    disconnectElapsed,
+    hasConnectedOnce = false,
+    lastConnectedAt = 0,
+    hasActiveTransfer = false,
+    showWakeupBanner = SHOW_SERVER_WAKEUP_BANNER,
+    now = Date.now(),
+}) {
+    if (isConnected) return null;
+
+    const isInitialOrLongGap = !hasConnectedOnce || (lastConnectedAt > 0 && (now - lastConnectedAt) > WAKEUP_RECONNECT_GAP_MS);
+    const canShowWakeup = Boolean(showWakeupBanner) && !hasActiveTransfer && isInitialOrLongGap;
+
+    if (canShowWakeup && disconnectElapsed > 3000 && disconnectElapsed < 60000) {
+        return {
+            title: 'Server is starting up…',
+            description: 'This app uses a free-tier server, which may sleep when inactive. Startup usually takes up to a minute.',
+            type: 'warning',
+        };
+    }
+
+    if (!hasActiveTransfer && disconnectElapsed >= 60000) {
+        return {
+            title: 'Connection issue',
+            description: 'The server may be offline or unavailable. Please try again later.',
+            type: 'error',
+        };
+    }
+
+    return null;
+}
+
+export function resolvePendingOutboundPeer(pending, peers, now = Date.now()) {
+    if (!pending || !Array.isArray(peers)) return { expired: false, peer: null };
+    if (now - pending.queuedAt > PENDING_OUTBOUND_TTL_MS) {
+        return { expired: true, peer: null };
+    }
+    const byId = pending.targetPeerId ? peers.find((p) => p.id === pending.targetPeerId) : null;
+    if (byId) return { expired: false, peer: byId };
+    const byDeviceId = pending.targetDeviceId
+        ? peers.find((p) => p.deviceId && p.deviceId === pending.targetDeviceId)
+        : null;
+    return { expired: false, peer: byDeviceId || null };
+}
+
 const DISCOVERY_ICE_SERVERS = [
     {
         urls: [
@@ -218,6 +291,10 @@ export function useSignaling(displayName) {
         currentRoomRef.current = roomCode;
     }, [roomCode]);
     const joinedThisConnectionRef = useRef(false);
+    const hasConnectedOnceRef = useRef(false);
+    const lastConnectedAtRef = useRef(0);
+    const [hasConnectedOnce, setHasConnectedOnce] = useState(false);
+    const [lastConnectedAt, setLastConnectedAt] = useState(0);
     const [serverDebug, setServerDebug] = useState({
         publicIp: null,
         networkFingerprints: [],
@@ -302,16 +379,7 @@ export function useSignaling(displayName) {
     }, []);
 
     useEffect(() => {
-        // Connect to server on the same hostname but port 3001
-        // Priority 1: Environment Variable (for production/custom setup)
-        const envUrl = import.meta.env.VITE_SERVER_URL;
-
-        // Priority 2: Auto-detect (for local LAN development)
-        const protocol = window.location.protocol;
-        const hostname = window.location.hostname;
-        const localUrl = `${protocol}//${hostname}:${SIGNALING_SERVER_PORT}`;
-
-        const url = envUrl || localUrl;
+        const url = resolveServerUrl();
 
         console.log("Connecting to signaling server:", url);
         // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -335,8 +403,17 @@ export function useSignaling(displayName) {
             setTransportName(transport.name);
         };
 
+        const onPacket = () => {
+            lastConnectedAtRef.current = Date.now();
+        };
+
         newSocket.on('connect', () => {
             console.log('Connected to signaling server', newSocket.id);
+            const now = Date.now();
+            hasConnectedOnceRef.current = true;
+            lastConnectedAtRef.current = now;
+            setHasConnectedOnce(true);
+            setLastConnectedAt(now);
             setIsConnected(true);
             setIsReconnecting(false);
             setMyId(newSocket.id);
@@ -344,6 +421,8 @@ export function useSignaling(displayName) {
 
             newSocket.io.engine.off('upgrade', onUpgrade);
             newSocket.io.engine.on('upgrade', onUpgrade);
+            newSocket.io.engine.off('packet', onPacket);
+            newSocket.io.engine.on('packet', onPacket);
         });
 
         newSocket.on('connect_error', () => {
@@ -353,6 +432,9 @@ export function useSignaling(displayName) {
 
         newSocket.on('disconnect', () => {
             console.log('Disconnected from signaling server');
+            if (hasConnectedOnceRef.current && lastConnectedAtRef.current > 0) {
+                setLastConnectedAt(lastConnectedAtRef.current);
+            }
             setIsConnected(false);
             setIsReconnecting(true); // Mark as trying to reconnect
             setConnectionStartTime(Date.now()); // Reset timer on disconnect to track reconnection time
@@ -361,11 +443,13 @@ export function useSignaling(displayName) {
         });
 
         newSocket.on('users-update', (users) => {
+            lastConnectedAtRef.current = Date.now();
             // Filter out self
             setPeers(users.filter(u => u.id !== newSocket.id));
         });
 
         newSocket.on('debug-state', (payload) => {
+            lastConnectedAtRef.current = Date.now();
             setServerDebug({
                 publicIp: payload?.publicIp || null,
                 networkFingerprints: Array.isArray(payload?.networkFingerprints) ? payload.networkFingerprints : [],
@@ -375,11 +459,38 @@ export function useSignaling(displayName) {
             });
         });
 
+        const handleForegroundReconnect = () => {
+            if (typeof document !== 'undefined' && document.hidden) {
+                return;
+            }
+            if (!newSocket.connected) {
+                try {
+                    newSocket.connect?.();
+                } catch {
+                    // ignore
+                }
+            }
+        };
+
+        if (typeof window !== 'undefined') {
+            window.addEventListener('focus', handleForegroundReconnect);
+        }
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', handleForegroundReconnect);
+        }
+
         setSocket(newSocket);
 
         return () => {
+            if (typeof window !== 'undefined') {
+                window.removeEventListener('focus', handleForegroundReconnect);
+            }
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', handleForegroundReconnect);
+            }
             try {
                 newSocket.io?.engine?.off('upgrade', onUpgrade);
+                newSocket.io?.engine?.off('packet', onPacket);
             } catch {
                 // ignore
             }
@@ -429,6 +540,8 @@ export function useSignaling(displayName) {
         isConnected,
         isReconnecting,
         connectionStartTime,
+        hasConnectedOnce,
+        lastConnectedAt,
         myId,
         roomCode,
         joinRoom,

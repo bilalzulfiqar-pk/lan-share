@@ -2,7 +2,13 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 // eslint-disable-next-line no-unused-vars
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import './App.css';
-import { useSignaling } from './hooks/useSignaling';
+import {
+  useSignaling,
+  SHOW_SERVER_WAKEUP_BANNER,
+  WAKEUP_RECONNECT_GAP_MS,
+  computeServerStatusMessage,
+  resolvePendingOutboundPeer,
+} from './hooks/useSignaling';
 import { useWebRTC } from './hooks/useWebRTC';
 import { DeviceList } from './components/DeviceList';
 import { HistoryPanel } from './components/HistoryPanel';
@@ -98,6 +104,8 @@ function App() {
     isConnected,
     isReconnecting,
     connectionStartTime,
+    hasConnectedOnce,
+    lastConnectedAt,
     myId,
     roomCode,
     joinRoom,
@@ -361,49 +369,101 @@ function App() {
         ? 'Connecting…'
         : 'Not connected';
 
+  const PEER_SELECTION_GRACE_MS = 12000;
   const [disconnectElapsed, setDisconnectElapsed] = useState(0);
+  const visibleElapsedRef = useRef(0);
+  const visibleTickStartRef = useRef(null);
 
   useEffect(() => {
-    let timer;
-    if (!isConnected && connectionStartTime > 0) {
-      const updateElapsed = () => {
-        setDisconnectElapsed(Date.now() - connectionStartTime);
-      };
-
-      updateElapsed();
-      timer = setInterval(() => {
-        updateElapsed();
-      }, 1000);
+    if (isConnected) {
+      visibleElapsedRef.current = 0;
+      visibleTickStartRef.current = null;
+      const resetTimer = window.setTimeout(() => setDisconnectElapsed(0), 0);
+      return () => window.clearTimeout(resetTimer);
     }
 
-    return () => clearInterval(timer);
-  }, [isConnected, connectionStartTime, isReconnecting]);
+    const isVisible = () => typeof document === 'undefined' || !document.hidden;
+    const flushVisibleElapsed = () => {
+      if (visibleTickStartRef.current !== null) {
+        visibleElapsedRef.current += Math.max(0, Date.now() - visibleTickStartRef.current);
+        visibleTickStartRef.current = isVisible() ? Date.now() : null;
+        setDisconnectElapsed(visibleElapsedRef.current);
+      }
+    };
 
-  let serverStatusMessage = null;
-  if (!isConnected && disconnectElapsed > 3000 && disconnectElapsed < 60000) {
-    serverStatusMessage = {
-      title: 'Server is starting up…',
-      description: 'This app uses a free-tier server, which may sleep when inactive. Startup usually takes up to a minute.',
-      type: 'warning',
+    visibleElapsedRef.current = 0;
+    visibleTickStartRef.current = isVisible() ? Date.now() : null;
+    const initTimer = window.setTimeout(() => setDisconnectElapsed(0), 0);
+
+    const onVisibilityChange = () => {
+      if (isVisible()) {
+        if (visibleTickStartRef.current === null) {
+          visibleTickStartRef.current = Date.now();
+        }
+      } else {
+        flushVisibleElapsed();
+      }
     };
-  } else if (!isConnected && disconnectElapsed >= 60000) {
-    serverStatusMessage = {
-      title: 'Connection issue',
-      description: 'The server may be offline or unavailable. Please try again later.',
-      type: 'error',
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    const timer = window.setInterval(() => {
+      if (isVisible()) {
+        if (visibleTickStartRef.current === null) {
+          visibleTickStartRef.current = Date.now();
+        } else {
+          flushVisibleElapsed();
+        }
+      }
+    }, 1000);
+
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
     };
-  }
+  }, [isConnected, connectionStartTime]);
+
+  const activeTransferPeerId = useMemo(() => {
+    const activeItem = history.find(
+      (item) => item.status === 'downloading' || item.status === 'uploading' || item.status === 'offered' || item.status === 'connecting'
+    );
+    return activeItem?.peerId || null;
+  }, [history]);
+  const hasActiveTransfer = Boolean(activeTransferPeerId);
+  const canShowWakeupHint = SHOW_SERVER_WAKEUP_BANNER && !hasActiveTransfer && (
+    !hasConnectedOnce || (lastConnectedAt > 0 && ((connectionStartTime + disconnectElapsed) - lastConnectedAt) > WAKEUP_RECONNECT_GAP_MS)
+  );
+
+  const serverStatusMessage = computeServerStatusMessage({
+    isConnected,
+    disconnectElapsed,
+    hasConnectedOnce,
+    lastConnectedAt,
+    hasActiveTransfer,
+    showWakeupBanner: SHOW_SERVER_WAKEUP_BANNER,
+    now: connectionStartTime + disconnectElapsed,
+  });
 
   const [selectedDevice, setSelectedDevice] = useState(null);
+  const [selectedPeerSnapshot, setSelectedPeerSnapshot] = useState(null);
+  const pendingOutboundFilesRef = useRef(null);
 
-  // Auto-close floating peer action card if selected device leaves/disconnects
+  // Preserve selected peer view during brief reconnect blips (~12s grace period)
   useEffect(() => {
     if (selectedDevice && !peers.some((p) => p.id === selectedDevice || (p.deviceId && p.deviceId === selectedDevice))) {
       const timer = window.setTimeout(() => {
         setSelectedDevice((current) => (
           current && !peers.some((p) => p.id === current || (p.deviceId && p.deviceId === current)) ? null : current
         ));
-      }, 500);
+        setSelectedPeerSnapshot((current) => (
+          current && !peers.some((p) => p.id === current.peerId || (p.deviceId && p.deviceId === current.deviceId)) ? null : current
+        ));
+      }, PEER_SELECTION_GRACE_MS);
       return () => window.clearTimeout(timer);
     }
   }, [peers, selectedDevice]);
@@ -580,7 +640,14 @@ function App() {
     setSelectedDevice((prev) => {
       const prevPeer = peers.find((p) => p.id === prev || (p.deviceId && p.deviceId === prev));
       const prevKey = prevPeer?.deviceId || prev;
-      return prevKey === targetKey ? null : targetKey;
+      if (prevKey === targetKey) {
+        setSelectedPeerSnapshot(null);
+        return null;
+      }
+      if (peer) {
+        setSelectedPeerSnapshot({ peerId: peer.id, deviceId: peer.deviceId || null, name: peer.name });
+      }
+      return targetKey;
     });
   }, [peers]);
 
@@ -593,7 +660,25 @@ function App() {
     return peers.find((p) => p.id === selectedDevice || (p.deviceId && p.deviceId === selectedDevice)) || null;
   }, [peers, selectedDevice]);
 
+  useEffect(() => {
+    if (activePeer && (selectedPeerSnapshot?.peerId !== activePeer.id || selectedPeerSnapshot?.name !== activePeer.name)) {
+      queueMicrotask(() => {
+        setSelectedPeerSnapshot({
+          peerId: activePeer.id,
+          deviceId: activePeer.deviceId || null,
+          name: activePeer.name,
+        });
+      });
+    }
+  }, [activePeer, selectedPeerSnapshot]);
+
   const activeSelectedDevice = activePeer ? activePeer.id : null;
+  const displayedSelectedPeer = activePeer || (selectedDevice && selectedPeerSnapshot ? {
+    id: selectedPeerSnapshot.peerId,
+    deviceId: selectedPeerSnapshot.deviceId,
+    name: selectedPeerSnapshot.name,
+  } : null);
+  const popupSelectedPeerId = displayedSelectedPeer ? displayedSelectedPeer.id : null;
 
   // Connection mode badge display approach:
   // - Set to true for Approach A (always-visible standby badge: "Ready to connect").
@@ -607,22 +692,47 @@ function App() {
     connectionTypes[activeSelectedDevice] !== 'unknown'
   ) ? connectionTypes[activeSelectedDevice] : (SHOW_STANDBY_CONNECTION_BADGE && activeSelectedDevice ? 'unknown' : null);
 
-  const activeTransferPeerId = useMemo(() => {
-    const activeItem = history.find(
-      (item) => item.status === 'downloading' || item.status === 'uploading' || item.status === 'offered' || item.status === 'connecting'
-    );
-    return activeItem?.peerId || null;
-  }, [history]);
-
   const debugPeerId = activeSelectedDevice || activeTransferPeerId;
 
   const onFileSelected = (e) => {
-    const files = e.target.files;
-    if (files && files.length > 0 && activeSelectedDevice) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    if (isConnected && activeSelectedDevice) {
       sendFilesOffer(activeSelectedDevice, files);
-      e.target.value = '';
+      return;
+    }
+
+    const targetPeerId = activeSelectedDevice || selectedPeerSnapshot?.peerId || selectedDevice;
+    const targetDeviceId = activePeer?.deviceId || selectedPeerSnapshot?.deviceId || (selectedDevice && selectedDevice !== targetPeerId ? selectedDevice : null);
+
+    if (targetPeerId || targetDeviceId) {
+      pendingOutboundFilesRef.current = {
+        files,
+        targetPeerId: targetPeerId || null,
+        targetDeviceId: targetDeviceId || null,
+        queuedAt: Date.now(),
+      };
     }
   };
+
+  // Automatically flush queued outbound files once signaling reconnects and the peer reappears
+  useEffect(() => {
+    const pending = pendingOutboundFilesRef.current;
+    if (!pending) return;
+
+    const { expired, peer } = resolvePendingOutboundPeer(pending, peers);
+    if (expired) {
+      pendingOutboundFilesRef.current = null;
+      return;
+    }
+
+    if (isConnected && peer) {
+      pendingOutboundFilesRef.current = null;
+      sendFilesOffer(peer.id, pending.files);
+    }
+  }, [isConnected, peers, sendFilesOffer]);
 
   // Page-level drag & drop: dropping files anywhere sends them to the
   // selected device (or the only visible peer).
@@ -723,6 +833,50 @@ function App() {
         roomCode={roomCode}
         onOpenRoomModal={() => setShowRoomModal(true)}
       />
+
+      {isStatusVisible && activeStatusMessage && (
+        <div
+          className={`server-status-popup ${activeStatusMessage.type}${isStatusDismissing ? ' is-dismissing' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="server-status-icon">
+            {activeStatusMessage.type === 'warning' ? (
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="server-status-loader" aria-hidden="true">
+                <path d="M12 2v4" />
+                <path d="m16.2 7.8 2.9-2.9" />
+                <path d="M18 12h4" />
+                <path d="m16.2 16.2 2.9 2.9" />
+                <path d="M12 18v4" />
+                <path d="m4.9 19.1 2.9-2.9" />
+                <path d="M2 12h4" />
+                <path d="m4.9 4.9 2.9 2.9" />
+              </svg>
+            ) : (
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            )}
+          </div>
+          <div className="server-status-content">
+            <h3>{activeStatusMessage.title}</h3>
+            <p>{activeStatusMessage.description}</p>
+          </div>
+          <button
+            className="server-status-dismiss"
+            onClick={handleDismissServerStatus}
+            title="Dismiss"
+            aria-label="Dismiss server status message"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+      )}
 
       <div
         className={`theme-menu ${showThemeMenu ? 'is-open' : ''}`}
@@ -927,50 +1081,6 @@ function App() {
               </div>
       </aside>
 
-      {isStatusVisible && activeStatusMessage && (
-        <div
-          className={`server-status-popup ${activeStatusMessage.type}${isStatusDismissing ? ' is-dismissing' : ''}`}
-          role="status"
-          aria-live="polite"
-        >
-          <div className="server-status-icon">
-            {activeStatusMessage.type === 'warning' ? (
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="server-status-loader" aria-hidden="true">
-                <path d="M12 2v4" />
-                <path d="m16.2 7.8 2.9-2.9" />
-                <path d="M18 12h4" />
-                <path d="m16.2 16.2 2.9 2.9" />
-                <path d="M12 18v4" />
-                <path d="m4.9 19.1 2.9-2.9" />
-                <path d="M2 12h4" />
-                <path d="m4.9 4.9 2.9 2.9" />
-              </svg>
-            ) : (
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="8" x2="12" y2="12" />
-                <line x1="12" y1="16" x2="12.01" y2="16" />
-              </svg>
-            )}
-          </div>
-          <div className="server-status-content">
-            <h3>{activeStatusMessage.title}</h3>
-            <p>{activeStatusMessage.description}</p>
-          </div>
-          <button
-            className="server-status-dismiss"
-            onClick={handleDismissServerStatus}
-            title="Dismiss"
-            aria-label="Dismiss server status message"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
-          </button>
-        </div>
-      )}
-
       <QrPopup
         open={showQrPopup}
         url={typeof window !== 'undefined' ? window.location.href : ''}
@@ -1084,10 +1194,20 @@ function App() {
             isConnected={isConnected}
             isReconnecting={isReconnecting}
             disconnectElapsed={disconnectElapsed}
+            canShowWakeupHint={canShowWakeupHint}
+          />
+
+          <input
+            type="file"
+            id="fileInput"
+            multiple
+            onChange={onFileSelected}
+            className="visually-hidden-input"
+            aria-label="Select files to send"
           />
 
           <AnimatePresence>
-            {activeSelectedDevice && (
+            {popupSelectedPeerId && (
               <motion.div
                 key="file-selection-popup"
                 className="file-selection-popup"
@@ -1108,7 +1228,7 @@ function App() {
                 <div className="file-selection-popup-label">
                   <div className="file-selection-popup-title">
                     <span>Send to</span>
-                    <strong>{getPeerName(activeSelectedDevice)}</strong>
+                    <strong>{displayedSelectedPeer?.name || getPeerName(popupSelectedPeerId)}</strong>
                   </div>
                   <AnimatePresence>
                     {activeSelectedMode && (
@@ -1129,14 +1249,6 @@ function App() {
                     )}
                   </AnimatePresence>
                 </div>
-                <input
-                  type="file"
-                  id="fileInput"
-                  multiple
-                  onChange={onFileSelected}
-                  className="visually-hidden-input"
-                  aria-label="Select files to send"
-                />
                 <div className="file-selection-actions">
                   <label htmlFor="fileInput" className="btn btn-primary no-glow">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1149,7 +1261,7 @@ function App() {
                   <button
                     type="button"
                     className="btn btn-secondary"
-                    onClick={() => openChatWithPeer(activeSelectedDevice)}
+                    onClick={() => openChatWithPeer(activeSelectedDevice || popupSelectedPeerId)}
                   >
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -1159,7 +1271,11 @@ function App() {
                 </div>
               {/* <span className="file-selection-hint">Any size · streamed directly between devices</span> */}
                 <button
-                  onClick={() => setSelectedDevice(null)}
+                  onClick={() => {
+                    pendingOutboundFilesRef.current = null;
+                    setSelectedPeerSnapshot(null);
+                    setSelectedDevice(null);
+                  }}
                   className="cancel-selection-link"
                 >
                   Cancel selection

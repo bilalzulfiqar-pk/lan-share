@@ -159,6 +159,24 @@ export function createCloudflareSocket(serverUrl) {
             return socket;
         },
 
+        connect() {
+            isManuallyDisconnected = false;
+            if (socket.connected) return socket;
+            const isActiveWs = ws && (
+                ws.readyState === 0 ||
+                ws.readyState === 1 ||
+                (typeof WebSocket !== 'undefined' && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN))
+            );
+            if (isActiveWs) return socket;
+            if (reconnectTimer) {
+                clearTimeout(reconnectTimer);
+                reconnectTimer = null;
+            }
+            reconnectAttempts = 0;
+            connect();
+            return socket;
+        },
+
         disconnect() {
             isManuallyDisconnected = true;
             stopPingTimer();

@@ -1506,30 +1506,28 @@ button {
 @keyframes serverPopupIn {
   from {
     opacity: 0;
-    transform: translate(-50%, -10px);
+    transform: translateY(-10px);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: translateY(0);
   }
 }
 
 @keyframes serverPopupOut {
   from {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: translateY(0);
   }
   to {
     opacity: 0;
-    transform: translate(-50%, -8px);
+    transform: translateY(-8px);
   }
 }
 
 .server-status-popup {
-  position: fixed;
-  top: 126px;
-  left: 50%;
-  transform: translate(-50%, 0);
+  position: relative;
+  margin: 0 auto;
   z-index: var(--z-server-popup);
   background: var(--glass-strong);
   backdrop-filter: blur(14px);
@@ -1541,8 +1539,8 @@ button {
   display: flex;
   align-items: flex-start;
   gap: 0.85rem;
-  max-width: 92%;
-  width: 440px;
+  max-width: 100%;
+  width: min(440px, 100%);
   animation: serverPopupIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: transform, opacity;
 }
@@ -1632,25 +1630,8 @@ button {
 }
 
 /* =========================================================
-   Global error banner
+   Global error banner dismiss
    ========================================================= */
-
-.global-error-banner {
-  background-color: var(--danger-soft);
-  color: var(--danger);
-  padding: 0.7rem 1rem;
-  border-radius: var(--radius-md);
-  margin: 0 auto;
-  max-width: 800px;
-  text-align: center;
-  font-size: 0.88rem;
-  font-weight: 500;
-  border: 1px solid color-mix(in srgb, var(--danger) 20%, transparent);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.6rem;
-}
 
 .error-banner-dismiss {
   display: flex;
@@ -2670,10 +2651,6 @@ button {
   .file-name {
     font-size: 0.9rem;
   }
-
-  .server-status-popup {
-    top: 156px;
-  }
 }
 
 @media (max-width: 640px) {
@@ -2855,8 +2832,6 @@ button {
   }
 
   .server-status-popup {
-    top: 145px;
-    width: 95%;
     padding: 0.85rem 0.95rem;
   }
 
@@ -3917,6 +3892,12 @@ button {
   object-fit: cover;
 }
 
+.room-scanner-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
 .room-scanner-loading,
 .room-scanner-error {
   display: flex;
@@ -4819,6 +4800,32 @@ button {
 .global-error-banner span {
   flex: 1;
   min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .global-error-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.6rem;
+    padding: 0.75rem 2.25rem 0.75rem 0.9rem;
+    text-align: left;
+  }
+
+  .global-error-banner span {
+    width: 100%;
+    flex: none;
+  }
+
+  .global-error-banner .error-banner-dismiss {
+    position: absolute;
+    top: 0.55rem;
+    right: 0.55rem;
+  }
+
+  .global-error-banner .btn-hotspot-guide {
+    margin-left: 0;
+    align-self: flex-start;
+  }
 }
 
 .file-error-text {

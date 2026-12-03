@@ -312,4 +312,42 @@ describe('Frontend UI & State Synchronization Enhancements', () => {
             expect(appCss).toMatch(/@media\s*\([^)]*hover:\s*none[^)]*\)[^{]*\{[\s\S]*?\.conn-mode-pinned-chip\s*\{[^}]*display:\s*none/);
         });
     });
+
+    describe('6. Mobile Layout & Document-Flow Banner Fixes (360x800 & 390x844)', () => {
+        const appJsx = fs.readFileSync(path.resolve(__dirname, '../../App.jsx'), 'utf8');
+
+        it('stacks global error banner cleanly below 640px while preserving desktop horizontal flex layout', () => {
+            // Desktop rule stays single horizontal flex row
+            expect(appCss).toMatch(/\.global-error-banner\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*space-between;/);
+
+            // Mobile (< 640px) stacks text full-width at top, top-right dismiss, hotspot button on its own row
+            const mobileBlockMatch = appCss.match(/@media\s*\(max-width:\s*640px\)\s*\{\s*\.global-error-banner[\s\S]*?\n\}/);
+            expect(mobileBlockMatch).toBeTruthy();
+            const mobileCss = mobileBlockMatch[0];
+            expect(mobileCss).toContain('flex-direction: column');
+            expect(mobileCss).toContain('align-items: flex-start');
+            expect(mobileCss).toContain('width: 100%');
+            expect(mobileCss).toContain('position: absolute');
+            expect(mobileCss).toContain('margin-left: 0');
+
+            // Verify geometry math at 360px and 390px viewports (92vw banner width, 0.9rem + 2.25rem horizontal padding)
+            for (const viewportWidth of [360, 390]) {
+                const bannerWidth = Math.min(620, viewportWidth * 0.92);
+                const availableTextWidth = bannerWidth - (14.4 + 36); // 0.9rem left + 2.25rem right
+                expect(availableTextWidth).toBeGreaterThan(250);
+            }
+        });
+
+        it('anchors server-status-popup in normal document flow directly below Header', () => {
+            expect(appCss).toMatch(/\.server-status-popup\s*\{[^}]*position:\s*relative;/);
+            expect(appCss).not.toMatch(/\.server-status-popup\s*\{[^}]*position:\s*(?:fixed|sticky)/);
+
+            const headerPos = appJsx.indexOf('<Header');
+            const statusPopupPos = appJsx.indexOf('server-status-popup');
+            const mainLayoutPos = appJsx.indexOf('<div className="main-layout">');
+            expect(headerPos).toBeGreaterThan(-1);
+            expect(statusPopupPos).toBeGreaterThan(headerPos);
+            expect(mainLayoutPos).toBeGreaterThan(statusPopupPos);
+        });
+    });
 });

@@ -322,4 +322,29 @@ describe('createCloudflareSocket adapter', () => {
         vi.advanceTimersByTime(50000);
         expect(ws.sent.length).toBe(2);
     });
+
+    it('socket.connect() bypasses pending backoff delay to reconnect immediately on foreground resume', () => {
+        const socket = createCloudflareSocket('https://lan-share-signaling.workers.dev');
+        vi.advanceTimersByTime(15);
+        const ws1 = MockWebSocket.instances[0];
+        ws1.receiveMessage({ type: 'connected', id: 'conn-1' });
+
+        // Close once and advance past first 1s reconnect so second attempt enters 2s backoff
+        ws1.close(1006, 'Background drop');
+        vi.advanceTimersByTime(1000);
+        const ws2 = MockWebSocket.instances[1];
+        ws2.close(1006, 'Still offline');
+
+        // Backoff timer is 2000ms; before it fires, foreground resume calls socket.connect()
+        expect(MockWebSocket.instances.length).toBe(2);
+        socket.connect();
+        expect(MockWebSocket.instances.length).toBe(3);
+
+        vi.advanceTimersByTime(15);
+        MockWebSocket.instances[2].receiveMessage({ type: 'connected', id: 'conn-3' });
+        expect(socket.connected).toBe(true);
+        expect(socket.id).toBe('conn-3');
+
+        socket.disconnect();
+    });
 });

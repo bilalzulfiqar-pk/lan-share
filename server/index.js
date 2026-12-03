@@ -56,8 +56,8 @@ const io = new Server(server, {
         methods: ["GET", "POST"]
     },
     maxHttpBufferSize: 64 * 1024,
-    pingInterval: 10000,
-    pingTimeout: 5000
+    pingInterval: 25000,
+    pingTimeout: 25000
 });
 
 const relayLimiter = createRateLimiter({ capacity: 40, refillPerSecond: 20 });

@@ -58,7 +58,8 @@ export const DeviceList = React.memo(({
   onDropFiles,
   isConnected = true,
   isReconnecting = false,
-  disconnectElapsed = 0
+  disconnectElapsed = 0,
+  canShowWakeupHint = true
 }) => {
   const toggleHandler = onToggle || onToogle;
   const [dropTargetId, setDropTargetId] = useState(null);
@@ -143,7 +144,7 @@ export const DeviceList = React.memo(({
           <span className="radar-status-dot" aria-hidden="true" />
           {typeof navigator !== 'undefined' && !navigator.onLine
             ? 'Offline · Reconnect to Wi-Fi'
-            : !isConnected && disconnectElapsed > 3000
+            : !isConnected && canShowWakeupHint && disconnectElapsed > 3000
               ? 'Connecting · Server waking up…'
               : !isConnected || isReconnecting
                 ? 'Connecting to network…'
