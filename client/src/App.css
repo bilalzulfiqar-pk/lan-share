@@ -4765,16 +4765,13 @@ button {
    ========================================================= */
 
 .global-error-banner {
-  position: fixed;
-  top: 76px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 999;
+  position: relative;
+  margin: 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.85rem;
-  width: min(620px, 92vw);
+  width: min(620px, 100%);
   background: var(--bg-surface, #18181f);
   border: 1px solid rgba(239, 68, 68, 0.45);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4), 0 0 15px rgba(239, 68, 68, 0.15);
@@ -4789,11 +4786,11 @@ button {
 @keyframes banner-slide-down {
   from {
     opacity: 0;
-    transform: translate(-50%, -12px);
+    transform: translateY(-10px);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: translateY(0);
   }
 }
 

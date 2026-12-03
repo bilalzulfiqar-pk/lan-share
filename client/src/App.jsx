@@ -878,6 +878,33 @@ function App() {
         </div>
       )}
 
+      {error && error !== dismissedError && (
+        <div className="global-error-banner" role="alert">
+          <span>{error}</span>
+          {(error.includes('Isolation') || error.includes('hotspot') || error.includes('150 MB') || error.includes('cloud relay')) && (
+            <button
+              type="button"
+              className="btn-hotspot-guide"
+              onClick={() => setShowHotspotModal(true)}
+              data-testid="error-banner-hotspot-btn"
+            >
+              View Mobile Hotspot Guide
+            </button>
+          )}
+          <button
+            className="error-banner-dismiss"
+            onClick={() => setDismissedError(error)}
+            title="Dismiss"
+            aria-label="Dismiss error message"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+      )}
+
       <div
         className={`theme-menu ${showThemeMenu ? 'is-open' : ''}`}
         style={menuStyle}
@@ -1131,33 +1158,6 @@ function App() {
         reduceMotion={reduceMotion}
         isPeerOnline={isChatPeerOnline}
       />
-
-      {error && error !== dismissedError && (
-        <div className="global-error-banner" role="alert">
-          <span>{error}</span>
-          {(error.includes('Isolation') || error.includes('hotspot') || error.includes('150 MB') || error.includes('cloud relay')) && (
-            <button
-              type="button"
-              className="btn-hotspot-guide"
-              onClick={() => setShowHotspotModal(true)}
-              data-testid="error-banner-hotspot-btn"
-            >
-              View Mobile Hotspot Guide
-            </button>
-          )}
-          <button
-            className="error-banner-dismiss"
-            onClick={() => setDismissedError(error)}
-            title="Dismiss"
-            aria-label="Dismiss error message"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
-          </button>
-        </div>
-      )}
 
       <div className="main-layout">
         <div className="radar-section">

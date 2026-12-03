@@ -316,9 +316,17 @@ describe('Frontend UI & State Synchronization Enhancements', () => {
     describe('6. Mobile Layout & Document-Flow Banner Fixes (360x800 & 390x844)', () => {
         const appJsx = fs.readFileSync(path.resolve(__dirname, '../../App.jsx'), 'utf8');
 
-        it('stacks global error banner cleanly below 640px while preserving desktop horizontal flex layout', () => {
-            // Desktop rule stays single horizontal flex row
-            expect(appCss).toMatch(/\.global-error-banner\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*space-between;/);
+        it('stacks global error banner cleanly below 640px in document flow below Header', () => {
+            // Desktop rule stays single horizontal flex row in normal document flow
+            expect(appCss).toMatch(/\.global-error-banner\s*\{[^}]*position:\s*relative;[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*space-between;/);
+            expect(appCss).not.toMatch(/\.global-error-banner\s*\{[^}]*position:\s*(?:fixed|sticky)/);
+
+            const headerPos = appJsx.indexOf('<Header');
+            const errorBannerPos = appJsx.indexOf('className="global-error-banner"');
+            const mainLayoutPos = appJsx.indexOf('<div className="main-layout">');
+            expect(headerPos).toBeGreaterThan(-1);
+            expect(errorBannerPos).toBeGreaterThan(headerPos);
+            expect(mainLayoutPos).toBeGreaterThan(errorBannerPos);
 
             // Mobile (< 640px) stacks text full-width at top, top-right dismiss, hotspot button on its own row
             const mobileBlockMatch = appCss.match(/@media\s*\(max-width:\s*640px\)\s*\{\s*\.global-error-banner[\s\S]*?\n\}/);
@@ -330,9 +338,10 @@ describe('Frontend UI & State Synchronization Enhancements', () => {
             expect(mobileCss).toContain('position: absolute');
             expect(mobileCss).toContain('margin-left: 0');
 
-            // Verify geometry math at 360px and 390px viewports (92vw banner width, 0.9rem + 2.25rem horizontal padding)
+            // Verify geometry math at 360px and 390px viewports (100% of container width minus padding)
             for (const viewportWidth of [360, 390]) {
-                const bannerWidth = Math.min(620, viewportWidth * 0.92);
+                const containerPadding = 16; // 0.5rem * 2 at <= 480px
+                const bannerWidth = Math.min(620, viewportWidth - containerPadding);
                 const availableTextWidth = bannerWidth - (14.4 + 36); // 0.9rem left + 2.25rem right
                 expect(availableTextWidth).toBeGreaterThan(250);
             }
