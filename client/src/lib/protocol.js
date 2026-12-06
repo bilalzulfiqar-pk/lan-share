@@ -160,13 +160,15 @@ export function negotiateChunkSize(maxMessageSize) {
 }
 
 // Send-side backpressure hysteresis: pause filling above the high-water mark
-// and resume once the buffer drains below the low-water mark.
-export const SEND_HIGH_WATER_BYTES = 8 * 1024 * 1024;
-export const SEND_LOW_WATER_BYTES = 4 * 1024 * 1024;
+// (aligned with Chromium dcSCTP's ~2 MB send queue) and resume once buffered
+// data drains to 1 MiB, avoiding multi-megabyte burst stalls.
+export const SEND_HIGH_WATER_BYTES = 2 * 1024 * 1024;
+export const SEND_LOW_WATER_BYTES = 1024 * 1024;
 
-// Decouple disk read block size from wire chunk size. Reading in 1 MiB blocks
-// slashes Android Storage Access Framework (SAF) Binder IPC context switches by 94%.
+// Decouple disk I/O block size from wire chunk size. Reading and flushing in
+// 1 MiB blocks slashes Android SAF / OPFS IPC overhead without holding large buffers.
 export const DISK_READ_BLOCK_BYTES = 1024 * 1024;
+export const DISK_WRITE_BATCH_BYTES = 1024 * 1024;
 
 // Browsers without the File System Access API must buffer received files in
 // memory; cap what we are willing to accumulate there.

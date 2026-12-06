@@ -686,4 +686,57 @@ describe('TransferEngine', () => {
             expect(updates.length).toBe(countAfterFinish);
         });
     });
+
+    it('caps sender bufferedAmount near 2 MiB high-water and emits zero-copy Uint8Array chunk views', async () => {
+        const { engineA, engineB, eventsA, eventsB } = createEnginePair();
+        const fileSize = 4 * 1024 * 1024;
+        const file = createMockFile('backpressure-4mb.bin', fileSize, 'application/octet-stream', 0x19, 0);
+
+        const id = await offerAndRequestId(engineA, eventsB, file);
+
+        // Instrument outgoing peer session's createDataChannel to simulate SCTP queue drain
+        const sessionA = engineA.sessions.get('bob');
+        const originalCreateDataChannel = sessionA.pc.createDataChannel.bind(sessionA.pc);
+        let peakBufferedAmount = 0;
+        const sentPayloads = [];
+
+        sessionA.pc.createDataChannel = (label) => {
+            const channel = originalCreateDataChannel(label);
+            const originalSend = channel.send.bind(channel);
+            channel.send = (data) => {
+                if (typeof data !== 'string') {
+                    sentPayloads.push(data);
+                    channel.bufferedAmount += data.byteLength;
+                    if (channel.bufferedAmount > peakBufferedAmount) {
+                        peakBufferedAmount = channel.bufferedAmount;
+                    }
+                    // Simulate asynchronous network drain shortly after queuing
+                    setTimeout(() => {
+                        if (channel.readyState === 'open' && channel.bufferedAmount > 0) {
+                            channel.bufferedAmount = Math.max(0, channel.bufferedAmount - data.byteLength);
+                            if (channel.bufferedAmount <= channel.bufferedAmountLowThreshold) {
+                                channel._emit('bufferedamountlow', {});
+                            }
+                        }
+                    }, 5);
+                }
+                return originalSend(data);
+            };
+            return channel;
+        };
+
+        await engineB.requestFile(id);
+
+        await waitFor(() => lastUpdateFor(eventsA, id)?.status === 'completed', { label: 'sender completed 4 MiB' });
+        await waitFor(() => lastUpdateFor(eventsB, id)?.status === 'completed', { label: 'receiver completed 4 MiB' });
+
+        // Must stay bounded near 2 MiB + 1 chunk (not 8 MiB!)
+        expect(peakBufferedAmount).toBeLessThanOrEqual(2 * 1024 * 1024 + 65536);
+        expect(sentPayloads.length).toBe(64);
+        expect(sentPayloads.every((p) => p instanceof Uint8Array)).toBe(true);
+        expect(lastUpdateFor(eventsB, id)?.verified).toBe(true);
+
+        engineA.destroy();
+        engineB.destroy();
+    });
 });

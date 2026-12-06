@@ -24,7 +24,8 @@ import {
     resolveTurnApiUrl,
     isPrivateLanAddress,
     detectDeviceType,
-    DISK_READ_BLOCK_BYTES
+    DISK_READ_BLOCK_BYTES,
+    DISK_WRITE_BATCH_BYTES
 } from './protocol';
 export { isPrivateLanAddress, detectDeviceType };
 import { wakeLockManager } from './wakeLock';
@@ -93,7 +94,7 @@ function waitForBufferDrain(channel, targetBytes, onDrainTick = null) {
             if (channel.bufferedAmount <= targetBytes || channel.readyState !== 'open') {
                 cleanup();
             }
-        }, 50);
+        }, 25);
 
         if (typeof pollTimer?.unref === 'function') {
             pollTimer.unref();
@@ -1708,7 +1709,7 @@ export class TransferEngine {
                     nextReadPromise = null;
                 }
 
-                // Slicing standalone 64 KiB ArrayBuffers for wire transmission & backpressure control
+                // Zero-copy 64 KiB Uint8Array views for wire transmission & backpressure control
                 let subOffset = 0;
                 while (subOffset < blockBuffer.byteLength) {
                     if (entry.uploadSessionId !== currentSessionId) return;
@@ -1723,16 +1724,16 @@ export class TransferEngine {
                     }
 
                     const chunkEnd = Math.min(blockBuffer.byteLength, subOffset + chunkSize);
-                    const chunk = blockBuffer.slice(subOffset, chunkEnd);
+                    const chunk = new Uint8Array(blockBuffer, subOffset, chunkEnd - subOffset);
 
                     channel.send(chunk);
                     if (!entry.digest) {
-                        hasher.update(new Uint8Array(chunk));
+                        hasher.update(chunk);
                     }
                     subOffset += chunk.byteLength;
                     offset += chunk.byteLength;
-                    reportSenderProgress();
                 }
+                reportSenderProgress();
             }
 
             await waitForBufferDrain(channel, 0, reportSenderProgress);
@@ -1998,7 +1999,7 @@ export class TransferEngine {
             merged = new Uint8Array(totalBytes);
             let offset = 0;
             for (const c of chunks) {
-                merged.set(new Uint8Array(c), offset);
+                merged.set(c instanceof Uint8Array ? c : new Uint8Array(c), offset);
                 offset += c.byteLength;
             }
         }
@@ -2064,7 +2065,7 @@ export class TransferEngine {
         });
         state.progressTracker = progress;
 
-        channel.onmessage = async (event) => {
+        channel.onmessage = (event) => {
             if (state.finalized || channel.readyState === 'closed' || state.channel !== channel) return;
 
             if (typeof event.data === 'string') {
@@ -2085,7 +2086,7 @@ export class TransferEngine {
 
             const chunk = event.data;
             state.received += chunk.byteLength;
-            state.hasher?.update(new Uint8Array(chunk));
+            state.hasher?.update(chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk));
 
             if ((state.mode === 'fs-access' || state.mode === 'opfs') && state.stream) {
                 if (!state.streamPendingChunks) {
@@ -2095,7 +2096,7 @@ export class TransferEngine {
                 state.streamPendingChunks.push(chunk);
                 state.streamPendingBytes += chunk.byteLength;
 
-                if (state.streamPendingBytes >= 512 * 1024) {
+                if (state.streamPendingBytes >= DISK_WRITE_BATCH_BYTES) {
                     this.flushStreamChunks(state);
                 }
             } else {

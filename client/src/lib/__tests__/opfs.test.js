@@ -329,5 +329,65 @@ describe('OPFS Direct-to-Disk Sink', () => {
         engineA.destroy();
         engineB.destroy();
     });
+
+    it('batches OPFS disk writes in 1 MiB blocks and flushes remainder accurately on FILE_END', async () => {
+        const { engineA, engineB, eventsB } = createEnginePair();
+        const fileSize = Math.round(2.5 * 1024 * 1024);
+        const file = createMockFile('batched-opfs.bin', fileSize, 'application/octet-stream', 0x41, 0);
+
+        const id = await offerAndRequestId(engineA, eventsB, file);
+        await engineB.requestFile(id);
+
+        await waitFor(() => lastUpdateFor(eventsB, id)?.status === 'completed', { label: 'OPFS 2.5 MiB completed' });
+
+        expect(mockWrittenChunks.length).toBe(3);
+        expect(mockWrittenChunks[0].byteLength).toBe(1024 * 1024);
+        expect(mockWrittenChunks[1].byteLength).toBe(1024 * 1024);
+        expect(mockWrittenChunks[2].byteLength).toBe(fileSize - 2 * 1024 * 1024);
+        expect(lastUpdateFor(eventsB, id)?.verified).toBe(true);
+
+        engineA.destroy();
+        engineB.destroy();
+    });
+
+    it('preserves exact byte offsets and SHA-256 integrity across mid-batch OPFS resumption', async () => {
+        const { engineA, engineB, eventsA, eventsB } = createEnginePair();
+        const fileSize = Math.round(2.5 * 1024 * 1024);
+        const file = createMockFile('opfs-resume.bin', fileSize, 'application/octet-stream', 0x63, 4);
+
+        const id = await offerAndRequestId(engineA, eventsB, file);
+        await engineB.requestFile(id);
+
+        // Wait until past the first 1 MiB flush and inside the second pending batch
+        const receiveState = await waitFor(() => {
+            const state = engineB.receives.get(id);
+            return (state && state.received >= 1280 * 1024 && state.received < fileSize) ? state : null;
+        }, { interval: 2, label: 'OPFS mid-batch progress' });
+
+        const bytesAtDrop = receiveState.received;
+        expect(bytesAtDrop).toBeGreaterThanOrEqual(1280 * 1024);
+        expect(bytesAtDrop).toBeLessThan(fileSize);
+
+        // Drop the DataChannel mid-batch (triggers receiver onclose -> flushStreamChunks)
+        const outgoingEntry = engineA.outgoing.get(id);
+        outgoingEntry.channel.close();
+
+        await waitFor(() => receiveState.streamPendingBytes === 0, { label: 'pending batch flushed on close' });
+        expect(receiveState.received).toBe(bytesAtDrop);
+
+        // Resume from exact received offset
+        const sessionB = engineB.sessions.get('alice');
+        engineB.resumeActiveReceivesForSession(sessionB);
+
+        await waitFor(() => lastUpdateFor(eventsA, id)?.status === 'completed', { label: 'sender resumed completed' });
+        await waitFor(() => lastUpdateFor(eventsB, id)?.status === 'completed', { label: 'receiver resumed completed' });
+
+        const totalWritten = mockWrittenChunks.reduce((sum, c) => sum + c.byteLength, 0);
+        expect(totalWritten).toBe(fileSize);
+        expect(lastUpdateFor(eventsB, id)?.verified).toBe(true);
+
+        engineA.destroy();
+        engineB.destroy();
+    });
 });
 
