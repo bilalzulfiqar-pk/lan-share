@@ -9,7 +9,7 @@ LAN Share (https://lan-share.vercel.app) is an open-source web application desig
 - **Frontend Application:** React 19, Vite, WebRTC DataChannels, Streams API, Lucide Icons, hash-wasm.
 - **Signaling Server:** Node.js, Express, Socket.IO with custom in-memory SimilarityIndex for local subnet and STUN clustering.
 - **Signaling Role:** Ephemeral discovery and session negotiation (~2 KB WebRTC SDP and ICE exchange). File payloads never touch or transit through the signaling server.
-- **Transfer Engine:** 64 KiB SCTP chunking protocol with backpressure hysteresis (8 MiB high-water mark / 4 MiB low-water mark).
+- **Transfer Engine:** 64 KiB SCTP chunking protocol with 1 MiB read-ahead/write batching and dcSCTP-aligned backpressure hysteresis (2 MiB high-water mark / 1 MiB low-water mark).
 - **Cryptographic Verification:** End-to-end streaming SHA-256 integrity verification computed via WebAssembly on both sender and receiver.
 - **Direct-to-Disk Streaming:** Direct file writing via Chromium File System Access API (`showSaveFilePicker`) for multi-gigabyte transfers with minimal RAM consumption.
 - **Fallback Memory Mode:** In-memory assembly up to 2 GiB for browsers without File System Access API (Safari, Firefox, Android).

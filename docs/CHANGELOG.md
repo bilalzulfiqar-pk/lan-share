@@ -4,6 +4,17 @@ All notable changes and architectural improvements to LAN Share are documented i
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+* **Performance & Transport Ceiling Documentation (`docs/PERFORMANCE.md`):** Documented the full transfer pipeline (`1 MiB` read-ahead & OPFS write batching, zero-copy `Uint8Array` views, `2 MiB / 1 MiB` `dcSCTP` watermarks, `~300 MB/s` `hash-wasm` benchmarks) alongside Chromium's single-tab `RTCDataChannel` LAN ceiling (`Issue #588541104`).
+* **3 New Pipeline Regression Tests (`opfs.test.js`, `transferEngine.test.js`):** Added tests verifying `1 MiB` OPFS write batching, mid-batch OPFS resumption SHA-256 integrity, and `2 MiB` bounded sender `bufferedAmount` with zero-copy `Uint8Array` chunk views (bringing total test coverage to **419 automated tests**: 331 client + 75 server + 13 worker).
+
+### Changed
+* **dcSCTP-Aligned Backpressure Watermarks (`client/src/lib/protocol.js`, `transferEngine.js`):** Tuned `SEND_HIGH_WATER_BYTES` from `8 MiB` to `2 MiB` and `SEND_LOW_WATER_BYTES` from `4 MiB` to `1 MiB`, and tightened `waitForBufferDrain()` fallback polling from `50 ms` to `25 ms` to reduce multi-megabyte burst oscillation and mobile memory pressure.
+* **Zero-Copy Sender Views & 1 MiB Receiver Write Batching (`client/src/lib/transferEngine.js`):** Replaced per-chunk `blockBuffer.slice()` copies with zero-copy `Uint8Array` views, increased receiver OPFS / File System Access write batching from `512 KiB` to `DISK_WRITE_BATCH_BYTES` (`1 MiB`), removed redundant `async` Promise allocations from `channel.onmessage`, and moved sender progress sampling to once per `1 MiB` block + drain ticks.
+* **Documentation & Metadata Sync (`README.md`, `client/public/llms.txt`):** Replaced speculative speed claims with accurate local P2P descriptions, updated test counts to 419, corrected protocol/env-var references (`MSG.FILE_END`, `VITE_SHOW_WAKEUP_BANNER`, `VITE_TURN_*`), and scrubbed the example API key placeholder.
+
 ## [1.3.0] - 2026-10-18
 
 ### Added

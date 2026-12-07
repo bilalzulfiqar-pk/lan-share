@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-lan--share.vercel.app-brightgreen.svg)](https://lan-share.vercel.app/)
-[![Tests Passing](https://img.shields.io/badge/Tests-406%20Passed-success.svg)](#quality-assurance--automated-testing)
+[![Tests Passing](https://img.shields.io/badge/Tests-419%20Passed-success.svg)](#quality-assurance--automated-testing)
 [![React 19](https://img.shields.io/badge/React-19-61dafb.svg)](https://react.dev/)
 [![Vite 7](https://img.shields.io/badge/Vite-7-646cff.svg)](https://vitejs.dev/)
 [![WebRTC](https://img.shields.io/badge/WebRTC-DataChannels-333333.svg)](https://webrtc.org/)
@@ -44,7 +44,7 @@
   - [University & Enterprise VLAN Segmentation](#university--enterprise-vlan-segmentation)
   - [6-Digit Room Codes & Shareable URL Hashes](#6-digit-room-codes--shareable-url-hashes)
   - [Metered.ca Ephemeral TURN Relay (150 MB Cap)](#meteredca-ephemeral-turn-relay-150-mb-cap)
-  - [The Mobile Hotspot Trick (Full 50+ MB/s Speed)](#the-mobile-hotspot-trick-full-50-mbs-speed)
+  - [The Mobile Hotspot Trick (Direct Local Wi-Fi)](#the-mobile-hotspot-trick-direct-local-wi-fi)
 - [Quickstart (In 3 Commands)](#quickstart-in-3-commands)
   - [Option A: Local Development (Node.js & npm)](#option-a-local-development-nodejs--npm)
   - [Option B: Docker Compose](#option-b-docker-compose)
@@ -69,15 +69,15 @@
 
 **LAN Share** is an open-source, private, cross-platform file transfer and messaging application built entirely on modern web standards. It enables direct peer-to-peer data streaming between smartphones, tablets, laptops, and desktop computers without installing native apps, registering user accounts, or uploading files to third-party cloud servers.
 
-Transfers travel over direct WebRTC DataChannels at physical router speeds (30-80+ MB/s on 5 GHz Wi-Fi). Multi-gigabyte files stream directly to disk without exhausting browser RAM, and every payload is cryptographically verified down to the exact bit using streaming WebAssembly SHA-256 digests.
+Transfers travel over direct WebRTC DataChannels across your local Wi-Fi or hotspot with zero internet bandwidth consumption. Multi-gigabyte files stream directly to disk without exhausting browser RAM, and every payload is cryptographically verified down to the exact bit using streaming WebAssembly SHA-256 digests.
 
 ---
 
 ## Key Features
 
 ### Core Transfer Engine & Storage
-- **Direct LAN Speeds (30-80+ MB/s):** Transfers stream peer-to-peer over DTLS-encrypted WebRTC DataChannels at physical router speeds with zero internet bandwidth consumption.
-- **1 MB Buffered Read-Ahead with Prefetching:** Decouples disk read operations (`1 MiB`) from network wire chunks (`64 KiB`) with double-buffered parallel prefetching, slashing Android Storage Access Framework (SAF) Binder IPC context switches by 94% on mobile uploads.
+- **Direct Local Wi-Fi Transfers:** Streams peer-to-peer over DTLS-encrypted WebRTC DataChannels with zero internet bandwidth consumption (see [Performance & Architecture Notes](docs/PERFORMANCE.md) for pipeline tuning and browser transport limits).
+- **1 MiB Buffered Read-Ahead & Write Batching:** Decouples disk I/O (`1 MiB` double-buffered read-ahead on send and `1 MiB` batched OPFS/File System Access writes on receive) from `64 KiB` zero-copy `Uint8Array` wire chunks, slashing Android Storage Access Framework (SAF) Binder IPC context switches.
 - **Zero-RAM-Crash Disk Streaming:** Streams directly to disk on desktop via the native File System Access API and on mobile (iOS/Android) via the Origin Private File System (OPFS), maintaining a flat <20 MB RAM footprint even on 10+ GB transfers.
 - **Streaming WebAssembly SHA-256:** Cryptographically verifies files on-the-fly chunk-by-chunk using hardware-accelerated WebAssembly (`hash-wasm`), guaranteeing 100% bit-for-bit file integrity.
 
@@ -104,7 +104,7 @@ LAN Share strictly separates discovery and signaling from file data transmission
 flowchart LR
     subgraph LocalNet ["🏠 Your Local Network / Wi-Fi / Hotspot"]
         direction LR
-        DevA["💻 Sender"] == "Direct Encrypted P2P Stream<br/>(30-80+ MB/s)" ==> DevB["📱 Receiver"]
+        DevA["💻 Sender"] == "Direct Encrypted P2P Stream<br/>(Local LAN / Wi-Fi)" ==> DevB["📱 Receiver"]
     end
 
     subgraph Cloud ["☁️ Signaling Server (Discovery Only)"]
@@ -117,7 +117,7 @@ flowchart LR
 
 1. **Local Network Discovery (~2 KB):** Devices discover each other automatically on your local Wi-Fi subnet radar, or connect across guest networks/VLANs via 6-digit room codes (`#room=123456`) or camera QR scans.
 2. **Zero Cloud Uploads:** The signaling server solely relays lightweight (~2 KB) cryptographic session descriptions (SDP) and ICE candidates. File contents never touch, pass through, or get stored on any cloud server or database.
-3. **Maximum Direct LAN Speed:** Once paired, browsers establish a direct DTLS-encrypted WebRTC `RTCDataChannel`, streaming payloads directly at physical router speed (30-80+ MB/s).
+3. **Direct LAN Streaming:** Once paired, browsers establish a direct DTLS-encrypted WebRTC `RTCDataChannel`, streaming payloads directly across your local network with zero internet bandwidth (see [Performance & Architecture Notes](docs/PERFORMANCE.md)).
 
 <br />
 
@@ -131,7 +131,7 @@ flowchart LR
 sequenceDiagram
     autonumber
     actor A as 💻 Sender (Peer A)
-    participant S as ☁️ Signaling Server (Node.js)
+    participant S as ☁️ Signaling Server (Node.js / Worker)
     actor B as 📱 Receiver (Peer B)
 
     Note over A,B: 1. Discovery & Room Pairing
@@ -148,7 +148,7 @@ sequenceDiagram
 
     alt Direct Local Wi-Fi (Host / Private Subnet PRFLX) - Unlimited
         A<<-->>B: Direct P2P DataChannel (Local Subnet)
-        Note over A,B: Maximum Router Speeds (30-80+ MB/s, 0 Internet Bandwidth)
+        Note over A,B: Direct Local Wi-Fi (0 Internet Bandwidth)
     else Public Internet P2P (Direct STUN SRFLX) - Unlimited
         A<<-->>B: Direct P2P DataChannel (Punched NAT Traversal)
         Note over A,B: Direct Internet P2P Speed (No Cloud Storage)
@@ -160,8 +160,8 @@ sequenceDiagram
 
     Note over A,B: 3. Streaming Transfer & Storage Pipeline
     B->>A: Request File Transfer (MSG.FILE_REQUEST fromOffset=0)
-    loop 64 KiB Binary Chunks with Adaptive Backpressure
-        A->>B: Send 64 KiB Binary Chunk (bufferedAmount < 1 MB)
+    loop 64 KiB Binary Chunks with dcSCTP Backpressure
+        A->>B: Send 64 KiB Binary Chunk (2 MiB / 1 MiB watermarks)
         A->>A: Stream chunk into hash-wasm SHA-256
         B->>B: Stream chunk into hash-wasm SHA-256
         alt Desktop Chromium
@@ -172,7 +172,7 @@ sequenceDiagram
     end
 
     Note over A,B: 4. Verification & Commit
-    A->>B: MSG.FILE_COMPLETE (Sender SHA-256 Digest)
+    A->>B: MSG.FILE_END (Sender SHA-256 Digest)
     B->>B: Compare calculated digest with sender digest
     alt Digits Match (100% Bit-for-Bit Verified)
         B-->>B: Native Share Sheet ("Save to Files/Photos") or Browser Download
@@ -185,14 +185,14 @@ sequenceDiagram
 
 ### Connection Stages Breakdown
 
-1. **Signaling Server (Kept Warm 24/7):**
-   Hosted on Render and kept continuously awake via an external ping monitor. It only brokers small (~2 KB) SDP offers, answers, and ICE candidates over WebSockets. The frontend automatically issues a lightweight `/health` probe on startup to wake sleeping instances with real-time UI status updates.
+1. **Signaling Server (Node.js or Cloudflare Workers):**
+   Run the lightweight Node.js signaling service (Render, Docker, or VPS) or the serverless Cloudflare Workers + Durable Objects backend (`worker/`). It only brokers small (~2 KB) SDP offers, answers, and ICE candidates over WebSockets. For sleeping Node.js instances, the frontend automatically issues a lightweight `/health` probe on startup with real-time UI status updates (skipped automatically on `*.workers.dev`).
 2. **Subnet Radar vs. Room Pairing:**
    Peers on simple home routers auto-cluster by public IP and subnet fingerprints (`SimilarityIndex`). When subnets are split, entering a 6-digit room code or opening `#room=123456` groups peers regardless of network topology.
 3. **P2P Establishment & Candidate Prioritization:**
    WebRTC probes host (direct LAN), peer-reflexive (`prflx`), server-reflexive (STUN), and relay (TURN) candidates. Direct local subnet communication is prioritized for maximum physical throughput.
-4. **Chunked Streaming Engine with Backpressure:**
-   Files are sliced into 64 KiB ArrayBuffers. If `bufferedAmount` exceeds 1 MB, sender transmission pauses until the `onbufferedamountlow` event fires, preventing memory accumulation or network packet drops.
+4. **Chunked Streaming Engine with `dcSCTP` Backpressure:**
+   Files are read in `1 MiB` prefetch blocks and sent as zero-copy `64 KiB` `Uint8Array` views. If `bufferedAmount` exceeds `2 MiB`, sender transmission pauses until it drains to `1 MiB` (`bufferedamountlow`), keeping the SCTP pipe fed without multi-megabyte burst stalls or packet drops.
 5. **Direct Storage Sinks (Desktop vs. Mobile):**
    - **Chromium Desktop:** Chunks write directly to disk through `FileSystemFileHandle.createWritable()`.
    - **Mobile (Safari & Android Chrome):** Chunks write incrementally into the Origin Private File System (`navigator.storage.getDirectory()`), capping RAM consumption below 20 MB even for 10+ GB transfers.
@@ -232,7 +232,7 @@ When AP isolation or symmetric NAT completely blocks direct peer-to-peer UDP tra
 - **Safety Quota Protection:** To preserve the free community relay bandwidth and protect user privacy, relayed transfers are strictly capped at **150 MB**.
 - **Strict Local Mode:** Users can toggle "Strict Local Mode" in settings to disable TURN relays completely, guaranteeing that no file data ever leaves the local subnet.
 
-### The Mobile Hotspot Trick (Full 50+ MB/s Speed)
+### The Mobile Hotspot Trick (Direct Local Wi-Fi)
 
 When transferring large files (> 150 MB) on a network with strict AP Isolation or complex campus firewalls, LAN Share opens an interactive **Mobile Hotspot Guide Modal**:
 
@@ -242,12 +242,12 @@ When transferring large files (> 150 MB) on a network with strict AP Isolation o
 |                                                             |
 | 1. Turn on "Personal Hotspot" on your smartphone.           |
 | 2. Connect your laptop / receiver to that hotspot Wi-Fi.    |
-| 3. Reload LAN Share - transfer at 50+ MB/s with ZERO        |
-|    mobile cellular data consumption!                        |
+| 3. Reload LAN Share - transfer directly over local Wi-Fi    |
+|    with ZERO mobile cellular data consumption!              |
 +-------------------------------------------------------------+
 ```
 
-**Why this works:** The smartphone's hotspot functions as an open local Wi-Fi router without AP isolation. Traffic between the laptop and the phone routes entirely over the local wireless radio at maximum 802.11ac/ax speeds without consuming cellular mobile data.
+**Why this works:** The smartphone's hotspot functions as an open local Wi-Fi router without AP isolation. Traffic between the laptop and the phone routes entirely over the local wireless radio without consuming cellular mobile data.
 
 ---
 
@@ -317,13 +317,18 @@ lan-share/
 │   ├── Storage & Streaming:    Origin Private File System (OPFS), File System Access API
 │   ├── Hashing & Security:     hash-wasm (Streaming WebAssembly SHA-256)
 │   ├── Styling & Motion:       Modern CSS Design Tokens, Framer Motion, Inline SVG Icons
-│   └── Testing:                Vitest (278 automated tests)
+│   └── Testing:                Vitest (331 automated tests)
 │
-└── server/                     # Signaling & Discovery Service
-    ├── Runtime:                Node.js 20+, Express 5, Socket.IO 4
-    ├── Clustering:             SimilarityIndex Subnet Fingerprinting + Room Registry
-    ├── Relay Provider:         Metered.ca OpenRelay REST Integration (1h Caching + Negative TTL)
-    └── Testing:                Vitest (70 automated tests)
+├── server/                     # Signaling & Discovery Service
+│   ├── Runtime:                Node.js 20+, Express 5, Socket.IO 4
+│   ├── Clustering:             SimilarityIndex Subnet Fingerprinting + Room Registry
+│   ├── Relay Provider:         Metered.ca OpenRelay REST Integration (1h Caching + Negative TTL)
+│   └── Testing:                Vitest (75 automated tests)
+│
+└── worker/                     # Edge Signaling Service (Serverless)
+    ├── Runtime:                Cloudflare Workers + SQLite Durable Objects (WebSocket Hibernation)
+    ├── Relay Provider:         Metered.ca OpenRelay REST Integration (TTL Cache + Rate Limiting)
+    └── Testing:                Vitest (13 automated tests)
 ```
 
 ---
@@ -383,8 +388,8 @@ To allow small files (<150 MB) to route through AP-isolated networks (hotel, cam
    - **Node.js Production Server (Docker / VPS / PaaS):**
      - **Docker Compose:** Add to root `.env` or `docker-compose.yml`:
        ```env
-       METERED_APP_NAME=lan-share
-       METERED_API_KEY=995f732e7fefd36946703647491cbbab88b6
+       METERED_APP_NAME=<your-metered-app-name>
+       METERED_API_KEY=<your-metered-api-key>
        ```
      - **PaaS (Render / Railway / Fly.io / Heroku):** Add `METERED_APP_NAME` and `METERED_API_KEY` in the service dashboard's **Environment Variables** tab.
      - **Linux VPS / PM2 / systemd:** Add to `server/.env` (Node 20+ loads it automatically on startup via `process.loadEnvFile()`).
@@ -407,13 +412,17 @@ To allow small files (<150 MB) to route through AP-isolated networks (hotel, cam
 | `METERED_API_KEY` | Server / Worker | Optional | Metered.ca REST API key for caching ephemeral TURN credentials. |
 | `VITE_SERVER_URL` | Client | Optional | Signaling server URL (default: `http://localhost:3001` or relative origin). Supports Node.js Socket.IO or `*.workers.dev`. |
 | `VITE_SIGNALING_TRANSPORT` | Client | Optional | Transport override (`ws`, `cloudflare`, `socketio`). Defaults to auto-detecting `*.workers.dev`. |
+| `VITE_SHOW_WAKEUP_BANNER` | Client | Optional | Set to `'false'` to suppress the free-tier server cold-start banner (auto-disabled for `*.workers.dev`). |
+| `VITE_TURN_URL` | Client | Optional | Comma-separated fallback STUN/TURN URLs baked into the client bundle when not using server-minted credentials. |
+| `VITE_TURN_USERNAME` | Client | Optional | Username for static client-configured `VITE_TURN_URL` servers. |
+| `VITE_TURN_CREDENTIAL` | Client | Optional | Credential for static client-configured `VITE_TURN_URL` servers. |
 | `VITE_SITE_URL` | Client | Optional | Canonical site URL for SEO meta and QR sharing (default: `https://lan-share.vercel.app`). |
 
 ---
 
 ## Quality Assurance & Automated Testing
 
-LAN Share is backed by **406 automated tests** (318 client + 75 server + 13 worker) verifying socket clustering, WebRTC state machines, OPFS streaming fallbacks, TURN relay protection, connection mode diagnostics, and protocol serialization:
+LAN Share is backed by **419 automated tests** (331 client + 75 server + 13 worker) verifying socket clustering, WebRTC state machines, OPFS streaming fallbacks, TURN relay protection, connection mode diagnostics, and protocol serialization:
 
 ```bash
 # Run server test suite (clustering, rooms, TURN credential caching)
@@ -439,7 +448,7 @@ Key test suites include:
 - **`relayProtection.test.js`:** Verifies 150 MB file quota blocks on TURN relays and enforces Strict Local Mode candidate stripping.
 - **`realServer.test.js`:** Spins up real Node.js socket servers in child processes to test end-to-end multi-peer room isolation and signaling relays.
 
-For practical cross-device verification across physical hardware, see the [Manual Cross-Device Testing Guide](docs/MANUAL-TESTING.md).
+For practical cross-device verification across physical hardware, see the [Manual Cross-Device Testing Guide](docs/MANUAL-TESTING.md). For transfer pipeline design and Chromium WebRTC ceiling notes, see [Performance & Architecture Notes](docs/PERFORMANCE.md).
 
 ---
 
@@ -452,8 +461,8 @@ lan-share/
 │   ├── src/
 │   │   ├── components/         # Radar, Chat, RoomModal, HotspotGuideModal, ConnectionModeBadge, QrScanner
 │   │   ├── hooks/              # useSignaling, useWebRTC
-│   │   └── lib/                # TransferEngine, cloudflareSocket, protocol, opfs, wakeLock
-│   │       └── __tests__/      # Vitest client suites (318 tests)
+│   │   └── lib/                # TransferEngine, cloudflareSocket, protocol, wakeLock, sound
+│   │       └── __tests__/      # Vitest client suites (331 tests)
 │   ├── package.json
 │   └── vite.config.js
 ├── server/                     # Node.js + Express + Socket.IO signaling service
@@ -470,6 +479,7 @@ lan-share/
 │   └── package.json
 ├── docs/                       # Project documentation & guides
 │   ├── assets/                 # Vector banner & architecture diagrams
+│   ├── PERFORMANCE.md          # Transfer pipeline tuning & WebRTC ceiling notes
 │   ├── MANUAL-TESTING.md       # Cross-device manual testing guide
 │   └── CHANGELOG.md            # Detailed milestone and release notes
 ├── docker-compose.yml          # Containerized local development stack
@@ -489,6 +499,7 @@ Contributions, bug reports, and suggestions are warmly welcomed!
    ```bash
    npm test --prefix client
    npm test --prefix server
+   npm test --prefix worker
    npm run lint --prefix client
    npm run build --prefix client
    ```
