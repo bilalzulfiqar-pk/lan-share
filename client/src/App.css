@@ -779,7 +779,7 @@ button {
   min-height: 100vh;
   min-height: 100dvh;
   gap: 1.5rem;
-  overflow-x: hidden;
+  overflow-x: clip;
   animation: appFadeIn 180ms ease-out;
 }
 
@@ -988,8 +988,8 @@ button {
 
 .theme-menu {
   position: fixed;
-  min-width: 260px;
-  max-width: 320px;
+  min-width: min(260px, calc(100vw - 16px));
+  max-width: min(320px, calc(100vw - 16px));
   max-height: min(70vh, 420px);
   padding: 0.4rem;
   background: var(--glass-strong);

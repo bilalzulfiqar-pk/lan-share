@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 // eslint-disable-next-line no-unused-vars
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import './App.css';
@@ -19,6 +19,7 @@ import { RoomModal } from './components/RoomModal';
 import { HotspotGuideModal } from './components/HotspotGuideModal';
 import { ConnectionModeBadge } from './components/ConnectionModeBadge';
 import { copyText } from './lib/clipboard';
+import { computeThemeMenuPosition } from './lib/themeMenuPosition';
 import { playNotificationBlip } from './lib/sound';
 import {
   requestNotificationPermission,
@@ -532,7 +533,7 @@ function App() {
   const themePickerRef = useRef(null);
   const themeMenuRef = useRef(null);
   const themeButtonRef = useRef(null);
-  const [menuStyle, setMenuStyle] = useState({ top: 0, right: 0 });
+  const [menuStyle, setMenuStyle] = useState({ top: 0, left: 0 });
 
   useEffect(() => {
     localStorage.setItem('lan-share-name', displayName);
@@ -549,7 +550,9 @@ function App() {
     }
   }, [theme]);
 
-  useEffect(() => {
+  const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+  useIsomorphicLayoutEffect(() => {
     if (!showThemeMenu) return;
     const updatePos = () => {
       const anchor = (themeButtonRef.current && themeButtonRef.current.offsetParent !== null)
@@ -557,28 +560,23 @@ function App() {
         : (document.querySelector('.header-more-btn') || themeButtonRef.current);
       if (!anchor) return;
       const rect = anchor.getBoundingClientRect();
-      const menuMaxWidth = 320;
-      const menuMaxHeight = Math.min(window.innerHeight * 0.7, 420);
-      const gap = 8;
-      const spaceRight = window.innerWidth - rect.right;
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const fitsLeftward = rect.right >= menuMaxWidth + gap;
-      const openUp = spaceBelow < menuMaxHeight + gap && rect.top > spaceBelow;
-      const style = { top: openUp ? rect.top - gap : rect.bottom + gap };
-      if (fitsLeftward) {
-        style.right = spaceRight;
-        style.transformOrigin = openUp ? 'bottom right' : 'top right';
-      } else {
-        style.left = rect.left;
-        style.transformOrigin = openUp ? 'bottom left' : 'top left';
-      }
-      setMenuStyle(style);
+      const viewportWidth = document.documentElement?.clientWidth || window.innerWidth;
+      const viewportHeight = window.innerHeight;
+      const menuEl = themeMenuRef.current;
+      const menuWidth = menuEl?.offsetWidth || Math.min(320, viewportWidth - 16);
+      const menuHeight = menuEl?.offsetHeight || Math.min(viewportHeight * 0.7, 420);
+      setMenuStyle(computeThemeMenuPosition({
+        anchorRect: rect,
+        menuWidth,
+        menuHeight,
+        viewportWidth,
+        viewportHeight,
+      }));
     };
     updatePos();
     const onDown = (e) => {
       if (
-        themePickerRef.current &&
-        !themePickerRef.current.contains(e.target) &&
+        (!themePickerRef.current || !themePickerRef.current.contains(e.target)) &&
         !themeMenuRef.current?.contains(e.target)
       ) {
         setShowThemeMenu(false);
@@ -587,14 +585,27 @@ function App() {
     const onKey = (e) => {
       if (e.key === 'Escape') setShowThemeMenu(false);
     };
-    const onScroll = () => setShowThemeMenu(false);
-    window.addEventListener('scroll', onScroll, true);
+    const onScroll = () => {
+      const anchor = (themeButtonRef.current && themeButtonRef.current.offsetParent !== null)
+        ? themeButtonRef.current
+        : (document.querySelector('.header-more-btn') || themeButtonRef.current);
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) {
+        setShowThemeMenu(false);
+      } else {
+        updatePos();
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', updatePos);
+    window.visualViewport?.addEventListener('resize', updatePos);
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', updatePos);
+      window.visualViewport?.removeEventListener('resize', updatePos);
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
